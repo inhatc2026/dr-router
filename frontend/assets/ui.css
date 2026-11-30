@@ -56,3 +56,5 @@ summary{cursor:pointer;padding:10px 0;color:var(--blue-d);font-weight:700}
 .beds.free{color:#187047;background:#e6f6ee}
 .beds.full{color:#962f28;background:#fff0ed}
 .beds-note{margin:0 0 8px;word-break:keep-all}
+.speech-controls{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.speech-controls .status{flex:1;min-width:180px;overflow-wrap:anywhere}
+#speech-input[aria-pressed=true]{color:#962f28;background:#fff0ed;border-color:#962f28}
