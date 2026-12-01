@@ -17,8 +17,10 @@ def main():
     docs = sorted(DATA_DIR.glob("*.md"))
     print(f"[build_index] 문서 {len(docs)}개 발견")
     if not docs:
-        print("문서가 없습니다: data/departments/*.md 를 먼저 작성하세요.")
-        return
+        # 실패로 끝낸다. 기존 인덱스는 지우지 않는다.
+        raise FileNotFoundError(
+            f"문서가 없습니다: {DATA_DIR.resolve()}/*.md (저장소 루트에서 실행했는지 확인하세요)"
+        )
 
     ids, documents, metadatas = [], [], []
     for p in docs:
