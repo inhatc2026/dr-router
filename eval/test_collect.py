@@ -2,7 +2,9 @@
 import unittest
 from unittest.mock import patch
 
-from backend.agent.nodes import collect
+from backend.agent import graph
+from backend.agent.nodes import classify, collect
+from backend.api.schemas import ChatRequest
 
 ASK = collect.ASK_PREFIX
 
@@ -52,14 +54,35 @@ class CollectTests(unittest.TestCase):
         state = self.run_collect("그냥 아파요", history)
         self.assertTrue(state["need_more_info"])
 
-    def test_stops_asking_after_max_asks(self):
-        # 리뷰 재현: "아파요"만 반복해도 2번 되물은 뒤엔 classify로 넘긴다(LLM 호출도 생략).
-        history = [{"role": "user", "content": "아파요"}, ask_turn(),
-                   {"role": "user", "content": "아파요"}, ask_turn()]
-        state = self.run_collect("아파요", history)
-        self.invoke.assert_not_called()
+    TWO_ASKS = [{"role": "user", "content": "아파요"}, ask_turn(),
+                {"role": "user", "content": "아파요"}, ask_turn()]
+
+    def test_still_vague_after_max_asks_skips_classify(self):
+        # 리뷰 재현: 2번 되물은 뒤에도 막연하면 더 묻지 않고, 분류도 건너뛴다(방문 상담 안내).
+        self.invoke.return_value = {"symptoms": [], "enough": False, "follow_up": "어디가 아프신가요?"}
+        state = self.run_collect("몰라요 그냥 아파요", self.TWO_ASKS)
+        self.invoke.assert_called_once()  # 3번째 답변도 충분성을 판단한다
         self.assertFalse(state["need_more_info"])
+        self.assertTrue(state["skip_classify"])
         self.assertNotIn("final_message", state)
+
+    def test_enough_after_max_asks_goes_to_classify(self):
+        self.invoke.return_value = {"symptoms": ["오른쪽 아랫배 통증"], "enough": True, "follow_up": ""}
+        state = self.run_collect("오른쪽 아랫배가 아파요", self.TWO_ASKS)
+        self.assertFalse(state["need_more_info"])
+        self.assertFalse(state["skip_classify"])
+        self.assertEqual(state["symptoms"], ["오른쪽 아랫배 통증"])
+
+    def test_llm_failure_after_max_asks_falls_back_to_classify(self):
+        self.invoke.side_effect = TimeoutError()
+        with self.assertLogs(collect.logger, "WARNING"):
+            state = self.run_collect("아파요", self.TWO_ASKS)
+        self.assertFalse(state["need_more_info"])
+        self.assertFalse(state["skip_classify"])
+
+    def test_skip_flag_is_reset_each_turn(self):
+        state = collect.collect_symptoms({"user_input": "머리가 아파요", "history": [], "skip_classify": True})
+        self.assertFalse(state["skip_classify"])
 
     def test_non_ask_reply_resets_count(self):
         self.invoke.return_value = {"symptoms": [], "enough": False, "follow_up": "어디가 아프신가요?"}
@@ -124,6 +147,50 @@ class CollectTests(unittest.TestCase):
         self.assertEqual(state["symptoms"], [])
         self.assertFalse(state["need_more_info"])
         self.assertNotIn("증상 원문", "".join(logs.output))
+
+
+class VagueRoutingGraphTests(unittest.TestCase):
+    """실제 그래프에서 3번째 막연한 답변이 분류 없이 방문 상담 안내로 끝나는지 확인한다."""
+    def setUp(self):
+        graph._graph = None
+        self.addCleanup(setattr, graph, "_graph", None)
+        key = patch.object(collect.config, "LLM_API_KEY", "test-not-a-real-key")
+        key.start()
+        self.addCleanup(key.stop)
+        model = patch.object(collect, "_get_extractor")
+        self.invoke = model.start().return_value.invoke
+        self.addCleanup(model.stop)
+        classifier = patch.object(classify, "classify_department",
+                                  return_value={"departments": [{"name": "마취통증의학과", "score": .7,
+                                                                 "reason": "검사용", "sources": ["마취통증의학과.md"]}]})
+        self.classify = classifier.start()
+        self.addCleanup(classifier.stop)
+
+    def chat(self, message, history):
+        return graph.run_agent(ChatRequest(message=message, history=history))
+
+    def test_third_vague_answer_ends_with_visit_advice(self):
+        self.invoke.return_value = {"symptoms": [], "enough": False, "follow_up": "어디가 아프신가요?"}
+        res = self.chat("몰라요 그냥 아파요", CollectTests.TWO_ASKS)
+        self.classify.assert_not_called()
+        self.assertEqual(res.departments, [])
+        self.assertFalse(res.need_more_info)
+        self.assertFalse(res.emergency)
+        self.assertIn("방문해 상담", res.reply)
+        self.assertFalse(res.reply.startswith(ASK))
+
+    def test_third_specific_answer_is_classified(self):
+        self.invoke.return_value = {"symptoms": ["허리 통증"], "enough": True, "follow_up": ""}
+        res = self.chat("허리가 아파요", CollectTests.TWO_ASKS)
+        self.classify.assert_called_once()
+        self.assertEqual([d.name for d in res.departments], ["마취통증의학과"])
+
+    def test_first_vague_answer_is_still_asked(self):
+        self.invoke.return_value = {"symptoms": [], "enough": False, "follow_up": "어디가 아프신가요?"}
+        res = self.chat("아파요", [])
+        self.classify.assert_not_called()
+        self.assertTrue(res.need_more_info)
+        self.assertTrue(res.reply.startswith(ASK))
 
 
 class ExtractorConfigurationTests(unittest.TestCase):

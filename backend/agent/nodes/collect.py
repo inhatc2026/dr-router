@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 
 # 되묻기 메시지 앞에 붙는 고정 문구. history에서 연속 되묻기 횟수를 셀 때 쓴다.
 ASK_PREFIX = "조금 더 여쭤볼게요."
-MAX_ASKS = 2            # 증상 되묻기는 최대 2번. 이후엔 분류로 넘긴다(낮은 확신은 classify가 방문 상담 안내)
+MAX_ASKS = 2            # 증상 되묻기는 최대 2번. 그 뒤에도 막연하면 분류 없이 방문 상담 안내로 끝낸다
 EXTRACT_TIMEOUT = 2.5   # 초. 실패하면 폴백되므로 응답 지연을 줄이는 쪽을 택한다
 
 
@@ -78,9 +78,6 @@ def _extract_symptoms(state: AgentState) -> None:
     if not text or not config.LLM_API_KEY:
         return
     history = state.get("history") or []
-    if _recent_asks(history) >= MAX_ASKS:
-        # 이미 충분히 되물었다. 더 묻지 않고(LLM 호출도 생략) 분류로 넘긴다.
-        return
 
     try:
         previous = [t["content"].strip() for t in history[-12:]
@@ -105,6 +102,11 @@ def _extract_symptoms(state: AgentState) -> None:
 
     # 정보가 부족하면 되묻는다. 단, 응급 신호가 있으면 되묻지 않고 응급 분기(triage)로 흘려보낸다.
     if not result.enough and not is_emergency(text):
+        if _recent_asks(history) >= MAX_ASKS:
+            # 이미 충분히 되물었는데도 막연하다. 더 묻지 않고, 진료과를 추측하지도 않는다
+            # → 분류를 건너뛰어 departments=[] → respond가 방문 상담 안내로 끝낸다.
+            state["skip_classify"] = True
+            return
         follow_up = (result.follow_up or "증상을 조금 더 자세히 알려주시겠어요? (언제부터 · 어디가 · 어떻게)").strip()
         state["final_message"] = f"{ASK_PREFIX} {follow_up[:300]}"
         state["need_more_info"] = True
@@ -117,6 +119,7 @@ def collect_symptoms(state: AgentState) -> AgentState:
     """증상 추출 + 지역명 확인. 정보가 부족하면 need_more_info=True로 되물음 루프를 돈다."""
     state.setdefault("symptoms", [])
     state["need_more_info"] = False
+    state["skip_classify"] = False
 
     # 지역 확인/되묻기 턴이면(사용자 발화가 지역 답변이므로) 증상 추출은 건너뛴다.
     if _resolve_region(state):
