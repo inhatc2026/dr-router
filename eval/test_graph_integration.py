@@ -29,6 +29,10 @@ class GraphIntegrationTests(unittest.TestCase):
         rag_patch = patch("backend.agent.nodes.classify.retrieve", return_value=[])
         rag_patch.start()
         self.addCleanup(rag_patch.stop)
+        # collect의 증상 추출 LLM도 모의한다(중립 응답: 충분, 되묻지 않음 → 기존 흐름 그대로).
+        extractor_patch = patch("backend.agent.nodes.collect._get_extractor")
+        extractor_patch.start().return_value.invoke.return_value = {"symptoms": [], "enough": True, "follow_up": ""}
+        self.addCleanup(extractor_patch.stop)
         self.client = TestClient(app)
 
     def tearDown(self):

@@ -8,7 +8,8 @@
 
 [각 칸을 누가 채우나]
   user_input, history, location   : (입력 — API 요청에서 들어옴)
-  symptoms, need_more_info        : ① 증상 수집   (박근령)
+  symptoms, need_more_info,
+  skip_classify                   : ① 증상 수집   (박근령)
   emergency                       : ② 응급 판별   (박태준)
   departments                     : ③ 진료과 분류 (박태준, RAG는 고원영)
   hospitals                       : ④ 의료기관 검색 (최건)
@@ -49,6 +50,7 @@ class AgentState(TypedDict, total=False):
     # ── ① 증상 수집 ───────────────────────
     symptoms: List[str]           # 추출된 핵심 증상
     need_more_info: bool          # True면 되물음(추가 질문 후 턴 종료)
+    skip_classify: bool           # True면 되묻기 한도 후에도 막연함 → 분류 없이 방문 상담 안내(검색·결과는 진행)
 
     # ── ② 응급 판별 ───────────────────────
     emergency: bool               # True면 분류 건너뛰고 119 안내로 분기

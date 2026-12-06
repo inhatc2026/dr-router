@@ -51,7 +51,10 @@ def lookup_emergency_rooms(state: AgentState) -> dict:
 
 # ── 분기(라우터) 함수: 반환 문자열이 다음 노드 이름 ──
 def route_after_collect(state: AgentState) -> str:
-    return "ask" if state.get("need_more_info") else "classify"
+    if state.get("need_more_info"):
+        return "ask"
+    # 되묻기 한도 후에도 막연하면 분류 없이 검색·결과로 → departments=[] → 방문 상담 안내
+    return "search" if state.get("skip_classify") else "classify"
 
 
 def route_after_triage(state: AgentState) -> str:
@@ -107,7 +110,7 @@ def build_graph():
     b.add_node("respond", respond_node)
 
     b.add_edge(START, "triage")
-    b.add_conditional_edges("collect", route_after_collect, {"ask": "ask", "classify": "classify"})
+    b.add_conditional_edges("collect", route_after_collect, {"ask": "ask", "classify": "classify", "search": "search"})
     b.add_edge("ask", END)
     b.add_conditional_edges("triage", route_after_triage, {"emergency": "emergency", "collect": "collect"})
     b.add_edge("emergency", END)

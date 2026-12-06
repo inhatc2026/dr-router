@@ -35,6 +35,10 @@ class ClassificationTests(unittest.TestCase):
         self.addCleanup(self.model.stop)
         self.invoke = self.get_model.return_value.invoke
         self.invoke.return_value = {"departments": [pick()]}
+        # API 경유 테스트가 collect의 증상 추출 LLM을 실제로 호출하지 않게 한다(중립 응답: 충분, 되묻지 않음).
+        self.extractor = patch("backend.agent.nodes.collect._get_extractor")
+        self.extractor.start().return_value.invoke.return_value = {"symptoms": [], "enough": True, "follow_up": ""}
+        self.addCleanup(self.extractor.stop)
 
     def test_sorted_unique_grounded_candidates_and_unmodified_state(self):
         state = {"user_input": "무릎이 시큰거려요", "departments": [{"name": "이전 결과"}]}
