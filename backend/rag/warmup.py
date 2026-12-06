@@ -18,7 +18,8 @@ _lock = threading.Lock()
 
 def _run() -> None:
     try:
-        build_index()
+        build_index()  # 문서가 바뀐 것만 다시 임베딩
+        retriever.get_collection().query(query_texts=["두통"], n_results=1)  # 임베딩 모델을 메모리에 올려 첫 질문을 빠르게
         logger.info("RAG 준비 완료")
     except Exception as e:  # noqa: BLE001 - 준비에 실패해도 서버는 계속 동작한다
         logger.warning("RAG 준비 실패: %s: %s", type(e).__name__, e)

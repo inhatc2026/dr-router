@@ -86,6 +86,8 @@ def emergency_node(state: AgentState) -> dict:
 
 
 def respond_node(state: AgentState) -> dict:
+    if state.get("need_more_info") and state.get("final_message"):
+        return {}  # 앞 단계가 다시 보내 달라고 안내한 경우(예: RAG 준비 중) 그 안내를 그대로 쓴다
     depts = state.get("departments") or []
     if depts and all(d.get("sources") for d in depts) and depts[0].get("score", 0) >= 0.5:
         msg = "증상과 참고 문서를 바탕으로 진료과 후보를 안내합니다. 의학적 진단이 아니며, 정확한 판단은 의료기관을 방문해 상담해 주세요."

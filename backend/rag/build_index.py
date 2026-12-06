@@ -30,15 +30,22 @@ def main():
         metadatas.append({"dept": p.stem, "source": p.name})  # 출처(근거 문서명)
 
     col = get_collection()
-    col.upsert(ids=ids, documents=documents, metadatas=metadatas)
+    stored = col.get(include=["documents", "metadatas"])
+    current = {i: (d, m) for i, d, m in zip(stored["ids"], stored["documents"] or [], stored["metadatas"] or [])}
+    changed = [i for i, d, m in zip(ids, documents, metadatas) if current.get(i) != (d, m)]
+    stale = [i for i in current if i not in set(ids)]
 
+    if changed:
+        # 바뀐 문서만 다시 임베딩한다 (서버를 켤 때마다 22개를 모두 다시 만들지 않도록)
+        pick = [ids.index(i) for i in changed]
+        col.upsert(ids=[ids[k] for k in pick], documents=[documents[k] for k in pick],
+                   metadatas=[metadatas[k] for k in pick])
     # 삭제된 문서가 인덱스에 남지 않도록 정리
-    stale = [i for i in col.get()["ids"] if i not in set(ids)]
     if stale:
         col.delete(ids=stale)
         print(f"[build_index] 삭제된 문서 제거: {stale}")
 
-    print(f"적재 완료: {len(ids)}개 진료과 문서")
+    print(f"적재 완료: {len(ids)}개 진료과 문서 (새로 임베딩 {len(changed)}개)")
 
 
 if __name__ == "__main__":

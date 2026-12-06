@@ -8,7 +8,12 @@ from pydantic import BaseModel, ConfigDict
 
 from backend import config
 from backend.agent.state import AgentState
+from backend.rag import retriever as rag_retriever
 from backend.rag.retriever import retrieve
+
+# 서버를 켠 직후 RAG 준비(backend/rag/warmup.py) 중이면 '정보 부족·방문 상담' 대신 이 안내로 다시 보내게 한다
+WARMING_MESSAGE = ("진료과 안내를 준비하고 있어요. 서버를 켠 직후에는 1분 안팎이 걸립니다. 잠시 후 같은 내용을 다시 보내 주세요. "
+                   "증상이 심하거나 갑자기 나빠지면 기다리지 말고 119에 연락하세요.")
 
 logger = logging.getLogger(__name__)
 # 지원 기관 19종 + 내과로 병원 검색되는 세부 분과 3종. 문서 없는 후보는 반환하지 않는다.
@@ -132,6 +137,9 @@ def classify_department(state: AgentState) -> dict:
     query = _retrieval_query(context)
     if not query or not config.LLM_API_KEY:
         return {"departments": []}
+    if rag_retriever.warming.is_set():
+        # 근거 문서를 아직 찾을 수 없다. 진료과를 판단하지 않고 잠시 후 다시 보내도록 안내한다(되묻기와 같은 방식).
+        return {"departments": [], "need_more_info": True, "final_message": WARMING_MESSAGE}
     try:
         docs = _documents(retrieve(query, k=3))
         if not docs:
