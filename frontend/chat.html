@@ -29,6 +29,7 @@
   <section class="location-box" aria-label="의료기관 검색 위치">
     <div class="location-row"><label for="region">시·군·구 / 읍·면·동으로 찾기<input id="region" placeholder="예: 인천 미추홀구 용현동" maxlength="100" autocomplete="off"></label><button id="get-location" class="btn secondary" type="button">현재 위치 사용</button></div>
     <p id="location-status" class="note" role="status">위치를 지정하면 주변 의료기관도 안내받을 수 있습니다.</p>
+    <div id="region-suggestions" class="region-suggestions" role="group" aria-label="지역 후보" hidden></div>
   </section>
   <div id="conversation" class="conversation" role="log" aria-live="polite" aria-label="문진 대화">
     <div class="msg ai"><span class="av">AI</span><div class="bubble">어디가, 언제부터, 어떻게 불편한지 알려주세요.</div></div>

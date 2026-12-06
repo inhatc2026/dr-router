@@ -50,6 +50,7 @@ async function checkAccessibility(page) {
   try {
     browser = await chromium.launch({ headless: true, ...(process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {}) });
     const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    await context.addInitScript(() => { window.open = () => null; });  // 목록을 같은 탭에서 열어 기존 검사 흐름 유지 (새 탭 동작은 test_region_browser.cjs)
     await context.route('**/*', route => {
       const url = route.request().url();
       if (url.startsWith(base)) return route.continue();
@@ -257,6 +258,7 @@ async function checkAccessibility(page) {
     console.log('PASS 500-character guard, follow-up result suppression, emergency restart, top-3 scores, mobile home');
 
     const geoContext = await browser.newContext({ permissions: ['geolocation'], geolocation: { latitude: 37.5, longitude: 126.6 } });
+    await geoContext.addInitScript(() => { window.open = () => null; });  // 목록을 같은 탭에서 열어 기존 검사 흐름 유지 (새 탭 동작은 test_region_browser.cjs)
     await geoContext.route('**/*', route => route.request().url().startsWith(base) ? route.continue() : route.abort());
     const geoPage = await geoContext.newPage();
     let geoRequest;
