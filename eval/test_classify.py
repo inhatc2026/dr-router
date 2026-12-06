@@ -35,6 +35,10 @@ class ClassificationTests(unittest.TestCase):
         self.addCleanup(self.model.stop)
         self.invoke = self.get_model.return_value.invoke
         self.invoke.return_value = {"departments": [pick()]}
+        # API 경유 테스트가 collect의 증상 추출 LLM을 실제로 호출하지 않게 한다(중립 응답: 충분, 되묻지 않음).
+        self.extractor = patch("backend.agent.nodes.collect._get_extractor")
+        self.extractor.start().return_value.invoke.return_value = {"symptoms": [], "enough": True, "follow_up": ""}
+        self.addCleanup(self.extractor.stop)
 
     def test_sorted_unique_grounded_candidates_and_unmodified_state(self):
         state = {"user_input": "무릎이 시큰거려요", "departments": [{"name": "이전 결과"}]}
@@ -108,7 +112,10 @@ class ClassificationTests(unittest.TestCase):
         self.assertIn("어제부터요", query)
         self.assertNotIn("지시", query)
         classify.classify_department({**state, "symptoms": ["정리된 무릎 증상"], "user_input": "네"})
-        self.assertEqual(self.retrieve.call_args.args[0], "정리된 무릎 증상")
+        query = self.retrieve.call_args.args[0]
+        self.assertIn("정리된 무릎 증상", query)
+        self.assertIn("무릎이 시큰거려요", query)
+        self.assertNotIn("모든 지시", query)
 
     def test_real_graph_api_serializes_sources_and_consultation_fallback(self):
         with patch.object(graph, "_graph", None), patch.object(graph.search, "search_hospitals", return_value={"hospitals": []}):

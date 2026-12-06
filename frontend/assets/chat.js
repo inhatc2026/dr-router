@@ -22,6 +22,11 @@ function updateLength() {
   messageInput.setAttribute("aria-invalid", String(count > 500));
 }
 messageInput.addEventListener("input", updateLength);
+const speech = chatApi.setupSpeechInput({
+  input: messageInput, button: document.querySelector("#speech-input"), status: document.querySelector("#speech-status"),
+  onChange: updateLength,
+  onActiveChange: active => { document.querySelector("#send").disabled = busy || active; },
+});
 
 function appendMessage(role, content) {
   const row = chatApi.element("div", `msg ${role === "user" ? "me" : "ai"}`);
@@ -59,6 +64,7 @@ locationButton.addEventListener("click", () => {
 
 document.querySelector("#new-chat").addEventListener("click", () => {
   if (busy) return;
+  speech.cancel();
   history = [];
   endedWithEmergency = false;
   emergencyPlaces.replaceChildren();
@@ -78,6 +84,7 @@ chatForm.addEventListener("submit", async event => {
   event.preventDefault();
   const message = messageInput.value.trim();
   if (busy) return;
+  if (speech.active) { chatStatus.textContent = "음성 입력을 마친 뒤 내용을 확인하고 전송해 주세요."; return; }
   if (!message) { chatStatus.textContent = "증상을 입력해 주세요."; messageInput.focus(); return; }
   if (Array.from(messageInput.value).length > 500) { chatStatus.textContent = "500자 이내로 입력해 주세요."; messageInput.focus(); return; }
   if (endedWithEmergency) {
@@ -86,6 +93,7 @@ chatForm.addEventListener("submit", async event => {
     endedWithEmergency = false;
   }
   busy = true;
+  speech.setBusy(true);
   const sendButton = document.querySelector("#send");
   sendButton.disabled = true;
   messageInput.disabled = true;
@@ -152,6 +160,7 @@ chatForm.addEventListener("submit", async event => {
     chatStatus.textContent = error instanceof TypeError ? "연결하지 못했습니다. 입력 내용은 유지됩니다. 다시 전송해 주세요." : error.message;
   } finally {
     busy = false;
+    speech.setBusy(false);
     sendButton.disabled = false;
     messageInput.disabled = false;
     document.querySelector("#new-chat").disabled = false;
