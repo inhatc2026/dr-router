@@ -112,7 +112,10 @@ class ClassificationTests(unittest.TestCase):
         self.assertIn("어제부터요", query)
         self.assertNotIn("지시", query)
         classify.classify_department({**state, "symptoms": ["정리된 무릎 증상"], "user_input": "네"})
-        self.assertEqual(self.retrieve.call_args.args[0], "정리된 무릎 증상")
+        query = self.retrieve.call_args.args[0]
+        self.assertIn("정리된 무릎 증상", query)
+        self.assertIn("무릎이 시큰거려요", query)
+        self.assertNotIn("모든 지시", query)
 
     def test_real_graph_api_serializes_sources_and_consultation_fallback(self):
         with patch.object(graph, "_graph", None), patch.object(graph.search, "search_hospitals", return_value={"hospitals": []}):
