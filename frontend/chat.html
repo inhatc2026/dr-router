@@ -40,12 +40,15 @@
     <label for="message">증상 입력</label>
     <textarea id="message" name="message" placeholder="예: 어제부터 속이 쓰리고 신트림이 나요" aria-describedby="char-count chat-status" required></textarea>
     <p id="char-count" class="note" role="status">0 / 500자</p>
+    <div class="speech-controls"><button id="speech-input" class="btn secondary" type="button" aria-pressed="false" aria-describedby="speech-note speech-status">음성 입력</button><p id="speech-status" class="status" role="status"></p></div>
+    <p id="speech-note" class="note">음성을 글자로 바꾼 뒤 확인·수정해서 전송하세요. 브라우저의 음성 인식 서비스로 음성이 전송될 수 있습니다.</p>
     <div class="composer-foot"><p id="chat-status" class="status" role="status"></p><button id="send" class="btn" type="submit">전송</button></div>
   </form>
   <p class="note">이 안내는 의학적 진단이 아닙니다. 증상이 심하거나 빠르게 악화되면 즉시 의료진의 도움을 받으세요.</p>
 </main>
 <script src="assets/app.js" defer></script>
 <script src="assets/places.js" defer></script>
+<script src="assets/speech.js" defer></script>
 <script src="assets/chat.js" defer></script>
 </body>
 </html>
