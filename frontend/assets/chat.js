@@ -157,15 +157,8 @@ chatForm.addEventListener("submit", async event => {
   if (speech.active) { chatStatus.textContent = "음성 입력을 마친 뒤 내용을 확인하고 전송해 주세요."; return; }
   if (!message) { chatStatus.textContent = "증상을 입력해 주세요."; messageInput.focus(); return; }
   if (Array.from(messageInput.value).length > 500) { chatStatus.textContent = "500자 이내로 입력해 주세요."; messageInput.focus(); return; }
-  const regionText = regionInput.value.trim();
-  if (regionText && !point && regionLookup.query === regionText && ["ambiguous", "not_found"].includes(regionLookup.status)) {
-    // GPS가 없으면 어느 지역인지 알 수 없으므로 입력란에서 먼저 정한다. (GPS가 있으면 서버가 가까운 곳을 제안)
-    chatStatus.textContent = regionLookup.status === "ambiguous" && regionLookup.candidates.length
-      ? "지역이 여러 곳이에요. 지역 입력란 아래 후보에서 골라 주세요."
-      : "지역을 확인할 수 없어요. 지역 입력란을 고치거나 비운 뒤 전송해 주세요.";
-    (regionSuggestions.querySelector("button") || regionInput).focus();
-    return;
-  }
+  // 지역 자동완성은 선택을 돕는 안내다. 미확정 지역도 그대로 보내 서버가 증상을 먼저
+  // 판별하게 한다. 일반 입력은 collect가 지역을 되묻고, 응급은 그보다 앞서 안내한다.
   if (endedWithEmergency) {
     history = [];
     conversation.replaceChildren();

@@ -33,6 +33,7 @@ const reply = { reply: '외과 진료를 안내합니다.', emergency: false, ne
     const context = await browser.newContext({ viewport: { width: 360, height: 800 } });
     const regionRequests = [], chatRequests = [];
     let regionsDown = false;
+    let chatReply = reply;
     await context.route('**/*', async route => {
       const request = route.request();
       if (!request.url().startsWith(base)) return route.abort();
@@ -46,7 +47,7 @@ const reply = { reply: '외과 진료를 안내합니다.', emergency: false, ne
       }
       if (request.url().endsWith('/api/chat')) {
         chatRequests.push(request.postDataJSON());
-        return route.fulfill({ json: reply });
+        return route.fulfill({ json: chatReply });
       }
       return route.continue();
     });
@@ -55,25 +56,33 @@ const reply = { reply: '외과 진료를 안내합니다.', emergency: false, ne
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(base + '/chat.html');
 
-    // 여러 곳이면 후보를 보여 주고, GPS 없이 그대로 보내면 막는다
+    // 후보를 보여 주되 전송을 막지 않는다. 서버가 triage 후 필요하면 지역을 되묻는다.
     await page.locator('#region').fill('동구');
     await page.locator('.region-option').first().waitFor();
     assert.deepEqual(await page.locator('.region-option').allTextContents(), ['대구광역시 동구', '인천광역시 제물포구 (옛 인천 동구)']);
     assert.match(await page.locator('#location-status').innerText(), /여러 곳이에요/);
+    chatReply = { reply: '지역 후보를 골라 주세요.', emergency: false, need_more_info: true, departments: [], hospitals: [] };
     await page.locator('#message').fill('배가 아파요');
     await page.locator('#send').click();
-    assert.match(await page.locator('#chat-status').innerText(), /후보에서 골라/);
-    assert.equal(chatRequests.length, 0);
+    await page.waitForFunction(() => document.querySelector('#chat-status').textContent === '추가 질문에 답해 주세요.');
+    assert.equal(chatRequests.length, 1);
+    assert.equal(chatRequests[0].region, '동구');
+    assert.equal(chatRequests[0].lat, null);
+    assert.equal(chatRequests[0].lng, null);
+    assert.equal(await page.locator('#results-link').isVisible(), false);
+    assert.equal(await page.locator('#region-suggestions').isVisible(), true);
 
     // 후보를 고르면 입력란이 정확한 이름으로 바뀌고 그대로 전송된다
     await page.locator('.region-option', { hasText: '제물포구' }).click();
     assert.equal(await page.locator('#region').inputValue(), '인천광역시 제물포구');
     assert.equal(await page.locator('#region-suggestions').isVisible(), false);
     assert.match(await page.locator('#location-status').innerText(), /확인된 지역: 인천광역시 제물포구 \(옛 인천 동구\)/);
+    chatReply = reply;
+    await page.locator('#message').fill('배가 아파요');
     await page.locator('#send').click();
-    await page.waitForFunction(() => document.querySelectorAll('#conversation .msg').length >= 3);
+    await page.locator('#results-link').waitFor({ state: 'visible' });
     assert.equal(chatRequests.at(-1).region, '인천광역시 제물포구');
-    console.log('PASS ambiguous region: candidates, send guard without GPS, pick fills exact name');
+    console.log('PASS ambiguous region: candidates, server confirmation without GPS, pick fills exact name');
 
     // 옛 이름은 새 이름으로 확인해 주고, 모르는 지역은 고치게 한다
     await page.locator('#region').fill('인천 동구');
@@ -82,11 +91,15 @@ const reply = { reply: '외과 진료를 안내합니다.', emergency: false, ne
     await page.locator('#region').fill('없는지역');
     await page.waitForFunction(() => document.querySelector('#location-status').textContent.includes('찾지 못했어요'));
     const before = chatRequests.length;
+    chatReply = { reply: '지역을 찾지 못했어요. 입력란을 확인해 주세요.', emergency: false, need_more_info: true, departments: [], hospitals: [] };
     await page.locator('#message').fill('배가 아파요');
     await page.locator('#send').click();
-    assert.match(await page.locator('#chat-status').innerText(), /지역을 확인할 수 없어요/);
-    assert.equal(chatRequests.length, before);
-    console.log('PASS old district name label and unknown region guard');
+    await page.waitForFunction(() => document.querySelector('#chat-status').textContent === '추가 질문에 답해 주세요.');
+    assert.equal(chatRequests.length, before + 1);
+    assert.equal(chatRequests.at(-1).region, '없는지역');
+    assert.match(await page.locator('#conversation .ai').last().innerText(), /지역을 찾지 못했어요/);
+    assert.equal(await page.locator('#results-link').isVisible(), false);
+    console.log('PASS old district name label and unknown region sent for server confirmation');
 
     // 한 글자는 묻지 않고, 지역 확인이 실패해도 전송은 막지 않는다(서버가 채팅으로 확인)
     const asked = regionRequests.length;
@@ -97,8 +110,10 @@ const reply = { reply: '외과 진료를 안내합니다.', emergency: false, ne
     await page.locator('#region').fill('동구');
     await page.waitForTimeout(600);
     assert.equal(await page.locator('#region-suggestions').isVisible(), false);
+    chatReply = reply;
+    await page.locator('#message').fill('배가 아파요');
     await page.locator('#send').click();
-    await page.waitForFunction(n => document.querySelectorAll('#conversation .msg').length >= n, 5);
+    await page.locator('#results-link').waitFor({ state: 'visible' });
     assert.equal(chatRequests.at(-1).region, '동구');
     assert.deepEqual(errors, []);
     console.log('PASS short input skipped and lookup failure falls back to chat confirmation');

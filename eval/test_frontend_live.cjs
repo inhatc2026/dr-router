@@ -42,6 +42,31 @@ const { chromium } = require('playwright');
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
+
+    // GPS를 얻기 전, 지역 자동완성이 미확정이어도 응급 증상은 실제 서버의 triage까지 도달해야 한다.
+    for (const [region, symptom, statusPattern] of [
+      ['중구', '숨을 못 쉬어요', /여러 곳이에요/],
+      ['없는지역', '이가 아프고 목까지 부었어요', /찾지 못했어요/],
+    ]) {
+      await page.goto(`${base}/chat.html`);
+      await page.locator('#region').fill(region);
+      await page.waitForFunction(pattern => new RegExp(pattern).test(document.querySelector('#location-status').textContent), statusPattern.source);
+      await page.locator('#message').fill(symptom);
+      const [response] = await Promise.all([
+        page.waitForResponse(res => res.url().endsWith('/api/chat'), { timeout: 5000 }),
+        page.locator('#send').click(),
+      ]);
+      const sent = response.request().postDataJSON();
+      assert.equal(sent.region, region);  // 입력 지역을 버리지 않고 서버가 판단한다.
+      assert.equal(sent.lat, null);
+      assert.equal(sent.lng, null);
+      assert.equal((await response.json()).emergency, true);
+      await page.locator('#emergency-result').waitFor({ state: 'visible' });
+      assert.match(await page.locator('#conversation').innerText(), /119/);
+      assert.equal(await page.locator('#recommendations').isVisible(), false);
+    }
+    console.log('PASS unresolved/unknown region without GPS still reaches real emergency triage');
+
     await page.goto(`${base}/chat.html`);
     await page.locator('#get-location').click();
     await page.waitForFunction(() => document.querySelector('#location-status').textContent === '현재 위치를 기준으로 찾습니다.');
