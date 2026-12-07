@@ -230,8 +230,11 @@ chatForm.addEventListener("submit", async event => {
     const locationLabel = region ? `요청 지역: ${region}` : requestPoint ? "요청 위치: 현재 GPS" : "위치 미지정";
     const saved = chatApi.saveResults(response, locationLabel, requestPoint);
     resultsLink.hidden = !saved;
-    resultsLink.textContent = response.hospitals.length
-      ? `의료기관 ${response.hospitals.length}곳 보기 →` : "의료기관 검색 결과 보기 →";
+    // 목록이 처음 열릴 때 보이는 곳 수와 맞춘다 (일반 문진은 병원 + 지금 진료중으로 열림)
+    const first = chatApi.initialFilter(response);
+    resultsLink.textContent = !response.hospitals.length ? "의료기관 검색 결과 보기 →"
+      : response.emergency ? `의료기관 ${response.hospitals.length}곳 보기 →`
+      : `${chatApi.filterLabel(first)} ${chatApi.filterHospitals(response.hospitals, first.kind, first.onlyOpen).length}곳 보기 →`;
     chatStatus.textContent = !saved ? "이 탭에 목록을 보관할 수 없습니다. 브라우저 저장 설정을 확인해 주세요."
       : response.need_more_info ? "추가 질문에 답해 주세요." : "답변을 확인해 주세요.";
   } catch (error) {

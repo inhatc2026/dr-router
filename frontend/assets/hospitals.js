@@ -6,7 +6,9 @@ const resultCount = document.querySelector("#result-count");
 const mapNode = document.querySelector("#places-map");
 const mapPanel = document.querySelector("#map-panel");
 const markerStyles = { "병원": ["hospital", "병"], "약국": ["pharmacy", "약"], "응급실": ["er", "응"], "내 위치": ["me", "나"] };
-let activeKind = snapshot?.emergency ? "응급실" : "전체";
+const initial = placesApi.initialFilter(snapshot);  // 응급: 응급실 / 일반: 병원 + 지금 진료중 (0곳이면 풀어 줌)
+let activeKind = initial.kind;
+document.querySelector("#only-open").checked = initial.onlyOpen;
 let map;
 let markers;
 let markersByItem = new Map();
@@ -70,8 +72,12 @@ function renderMap(items, emptyMessage) {
 function render() {
   hospitalList.replaceChildren();
   const source = snapshot?.emergency ? placesApi.filterHospitals(snapshot.hospitals, "응급실").slice(0, 3) : snapshot?.hospitals || [];
-  const items = placesApi.filterHospitals(source, activeKind, document.querySelector("#only-open").checked);
+  const onlyOpen = document.querySelector("#only-open").checked;
+  const items = placesApi.filterHospitals(source, activeKind, onlyOpen);
   resultCount.textContent = `${items.length}곳`;
+  document.querySelector("#filter-note").textContent = snapshot?.emergency
+    ? "가까운 응급실을 보여줍니다. 병상이 꽉 찬 곳은 뒤로 보냅니다."
+    : `${placesApi.filterLabel({ kind: activeKind, onlyOpen })}을 거리순으로 보여줍니다. 종류 필터와 '지금 진료중만 보기'로 범위를 바꿀 수 있습니다. 가까운 곳이 없으면 5 km 밖의 기관도 표시됩니다.`;
   const emptyMessage = !snapshot
     ? "AI 문진을 먼저 진행해 주세요."
     : source.length ? "선택한 조건에 맞는 의료기관이 없습니다. 필터를 바꿔 보세요."

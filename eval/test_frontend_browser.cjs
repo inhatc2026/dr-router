@@ -125,8 +125,17 @@ async function checkAccessibility(page) {
     assert.equal(requests[1].history.length, 2);
     assert.equal(requests[1].history[0].content, '속이 쓰려요');
     assert.match(await page.locator('#recommendations').innerText(), /소화기내과/);
+    assert.equal(await page.locator('#results-link').innerText(), '지금 진료중인 병원 1곳 보기 →');
     await page.locator('#results-link').click();
     await page.waitForURL('**/hospitals.html');
+    // 일반 문진은 '병원' + '지금 진료중만 보기'로 열린다
+    assert.equal(await page.locator('[data-kind="병원"]').getAttribute('aria-pressed'), 'true');
+    assert.equal(await page.locator('#only-open').isChecked(), true);
+    assert.deepEqual(await page.locator('.hospital-card h2').allTextContents(), ['가까운의원']);
+    assert.match(await page.locator('#filter-note').innerText(), /^지금 진료중인 병원을 거리순으로/);
+    await page.locator('[data-kind="전체"]').click();
+    await page.locator('#only-open').uncheck();
+    assert.match(await page.locator('#filter-note').innerText(), /^의료기관을 거리순으로/);
     assert.deepEqual(await page.locator('.hospital-card h2').allTextContents(), ['검증약국', '가까운의원', '검증응급실', '먼거리의원']);
     assert.match(await page.locator('.hospital-card').nth(3).innerText(), /확인 필요/);
     assert.match(await page.locator('.hospital-card').nth(3).innerText(), /42.5 km/);
@@ -274,6 +283,8 @@ async function checkAccessibility(page) {
     assert.equal(geoRequest.region, null);
     await geoPage.locator('#results-link').click();
     await geoPage.waitForURL('**/hospitals.html');
+    await geoPage.locator('[data-kind="전체"]').click();   // 처음에는 진료중인 병원만 보이므로 전체로 넓혀 마커 종류를 확인한다
+    await geoPage.locator('#only-open').uncheck();
     assert.equal(await geoPage.locator('.place-marker.me').count(), 1);
     assert.equal(await geoPage.locator('.place-marker.hospital').count(), 2);
     assert.equal(await geoPage.locator('.place-marker.er').count(), 1);

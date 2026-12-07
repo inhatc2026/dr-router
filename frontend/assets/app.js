@@ -76,6 +76,18 @@
     // 응급실만 있는 목록(응급 안내·응급실 필터)은 포화인 곳을 뒤로. 여러 종류가 섞인 목록은 거리순 그대로(FR-20)
     return list.length && list.every(item => kindOf(item) === "응급실") ? orderEmergency(list, now) : list;
   }
+  // 목록을 처음 열 때의 필터. 응급이면 응급실만, 일반 문진이면 병원 중 지금 진료중인 곳부터 보여준다.
+  // 걸렀을 때 0곳이 되는 조건은 풀어서 빈 화면으로 시작하지 않게 한다(병원이 없으면 전체, 진료중인 병원이 없으면 체크 해제).
+  function initialFilter(result) {
+    if (result?.emergency) return { kind: "응급실", onlyOpen: false };
+    const items = Array.isArray(result?.hospitals) ? result.hospitals : [];
+    if (!filterHospitals(items, "병원").length) return { kind: "전체", onlyOpen: false };
+    return { kind: "병원", onlyOpen: filterHospitals(items, "병원", true).length > 0 };
+  }
+  // "지금 진료중인 병원" / "병원" / "의료기관" — 목록 안내와 채팅의 목록 버튼이 같은 말을 쓴다.
+  function filterLabel({ kind, onlyOpen }) {
+    return `${onlyOpen ? "지금 진료중인 " : ""}${kind === "전체" ? "의료기관" : kind}`;
+  }
   function orderEmergency(list, now) {
     // 거리순 응급실 → 가장 가까운 곳 기준 ER_PROMOTE_RANGE_M 안에서 포화(유효한 병상 0 이하)인 곳만 뒤로. 서버 egen._pick과 같은 규칙
     const limit = distanceValue(list[0].distance_m) + ER_PROMOTE_RANGE_M;
@@ -149,7 +161,7 @@
     if (text !== undefined && text !== null) node.textContent = String(text);
     return node;
   }
-  const api = { sendChat, findRegion, KINDS, kindOf, formatDistance, openStatus, bedStatus, filterHospitals, mapLinks, phoneLink, saveResults, loadResults, clearResults, element };
+  const api = { sendChat, findRegion, KINDS, kindOf, formatDistance, openStatus, bedStatus, filterHospitals, initialFilter, filterLabel, mapLinks, phoneLink, saveResults, loadResults, clearResults, element };
   root.DrRouter = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(globalThis);
