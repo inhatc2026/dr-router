@@ -130,6 +130,24 @@ test('emergency-only lists keep full ERs behind, mixed lists stay in distance or
   assert.deepEqual(names(api.filterHospitals([free2, full1, drug], '전체', false, now)), ['약국500m', '포화1km', '여유2km']);
 });
 
+test('hospital list opens on hospitals open now, relaxing filters that would leave it empty', () => {
+  const open = { kind: '병원', is_open: true }, closed = { kind: '병원', is_open: false }, unknown = { kind: '병원', is_open: null };
+  const drugOpen = { kind: '약국', is_open: true }, er = { kind: '응급실', is_open: true };
+  assert.deepEqual(api.initialFilter({ hospitals: [drugOpen, closed, open, er] }), { kind: '병원', onlyOpen: true });
+  // 진료중인 병원이 없으면(야간·휴일, 진료시간 모름) 체크를 풀어 병원 전체를 보여준다
+  assert.deepEqual(api.initialFilter({ hospitals: [closed, unknown, drugOpen] }), { kind: '병원', onlyOpen: false });
+  // 병원이 없으면 전체로 연다. 약국·응급실은 진료중 여부로 거르지 않는다
+  assert.deepEqual(api.initialFilter({ hospitals: [drugOpen, er] }), { kind: '전체', onlyOpen: false });
+  // 응급은 응급실만, 결과가 없거나 형식이 깨져도 기본값
+  assert.deepEqual(api.initialFilter({ emergency: true, hospitals: [open, er] }), { kind: '응급실', onlyOpen: false });
+  for (const result of [null, undefined, {}, { hospitals: null }, { hospitals: [] }]) {
+    assert.deepEqual(api.initialFilter(result), { kind: '전체', onlyOpen: false });
+  }
+  assert.equal(api.filterLabel({ kind: '병원', onlyOpen: true }), '지금 진료중인 병원');
+  assert.equal(api.filterLabel({ kind: '병원', onlyOpen: false }), '병원');
+  assert.equal(api.filterLabel({ kind: '전체', onlyOpen: false }), '의료기관');
+});
+
 test('foreground and background combinations meet 4.5:1 text contrast', () => {
   const luminance = hex => {
     const rgb = hex.match(/\w\w/g).map(value => parseInt(value, 16) / 255)
