@@ -106,6 +106,22 @@ document.querySelectorAll("[data-kind]").forEach(button => {
   });
 });
 document.querySelector("#only-open").addEventListener("change", render);
+
+// 문진 탭에서 새 탭으로 열린 목록이면, '문진으로 돌아가기'는 이 탭을 닫고 원래 문진 탭으로 간다(대화가 그대로 남음).
+// 직접 연 목록이거나 닫을 수 없으면 기존처럼 chat.html로 이동한다.
+document.addEventListener("click", event => {
+  const link = event.target.closest('a[href="chat.html"]');
+  if (!link || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  let chatTab = null;
+  try {
+    if (window.opener && !window.opener.closed && window.opener.location.pathname.endsWith("/chat.html")) chatTab = window.opener;
+  } catch { chatTab = null; }  // 다른 사이트로 이동한 탭이면 접근할 수 없다
+  if (!chatTab) return;
+  event.preventDefault();
+  try { chatTab.focus(); } catch { /* 포커스를 못 옮겨도 닫기는 시도 */ }
+  window.close();
+  setTimeout(() => { if (!window.closed) location.href = "chat.html"; }, 300);
+});
 if (snapshot) {
   const depts = snapshot.departments.map(dept => dept.name).filter(Boolean).join(", ");
   document.querySelector("#search-context").textContent = `${snapshot.locationLabel || "검색 위치"}${depts ? " · 참고 진료과 후보: " + depts : ""}`;

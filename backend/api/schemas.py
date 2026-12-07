@@ -45,6 +45,25 @@ class HospitalOut(BaseModel):
         return data
 
 
+class RegionRequest(BaseModel):
+    """지역 입력란 자동완성. 위치를 접속 로그(쿼리스트링)에 남기지 않도록 POST 본문으로 받는다."""
+    q: str = Field(default="", max_length=50)
+    lat: Optional[float] = None             # 있으면 가까운 후보 순
+    lng: Optional[float] = None
+
+
+class RegionCandidateOut(BaseModel):
+    name: str                               # 검색에 쓰는 이름 (지역 입력란에 넣을 값)
+    label: str                              # 화면 표시용 (예: "인천광역시 제물포구 (옛 인천 동구)")
+
+
+class RegionResponse(BaseModel):
+    status: str                             # ok / ambiguous / not_found / unavailable / too_short
+    name: Optional[str] = None              # ok일 때 확정된 이름
+    label: Optional[str] = None             # ok일 때 표시용 이름 (옛 이름으로 찾았으면 메모 포함)
+    candidates: List[RegionCandidateOut] = Field(default_factory=list)  # ambiguous일 때 후보 (비면 더 자세히)
+
+
 class ChatResponse(BaseModel):
     reply: str                              # 사용자에게 보여줄 메시지
     emergency: bool = False                 # 응급이면 True → 프론트에서 119 안내

@@ -37,6 +37,7 @@ const { chromium } = require('playwright');
     assert.ok(ready, log);
     browser = await chromium.launch({ headless: true, ...(process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {}) });
     const context = await browser.newContext({ viewport: { width: 360, height: 800 }, permissions: ['geolocation'], geolocation: { latitude: 37.47, longitude: 126.62 } });
+    await context.addInitScript(() => { window.open = () => null; });  // 목록을 같은 탭에서 열어 기존 검사 흐름 유지 (새 탭 동작은 test_region_browser.cjs)
     await context.route('**/*', route => route.request().url().startsWith(base) ? route.continue() : route.abort());
     const page = await context.newPage();
     const errors = [];

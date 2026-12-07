@@ -58,3 +58,5 @@ summary{cursor:pointer;padding:10px 0;color:var(--blue-d);font-weight:700}
 .beds-note{margin:0 0 8px;word-break:keep-all}
 .speech-controls{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.speech-controls .status{flex:1;min-width:180px;overflow-wrap:anywhere}
 #speech-input[aria-pressed=true]{color:#962f28;background:#fff0ed;border-color:#962f28}
+.region-suggestions{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}.region-option{min-height:44px;font-size:15px;padding:8px 14px;word-break:keep-all}
+.location-box .note{word-break:keep-all}

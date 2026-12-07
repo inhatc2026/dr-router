@@ -130,46 +130,92 @@ def collect_symptoms(state: AgentState) -> AgentState:
 
 
 # ─────────────────────────────────────────────
-# 지역명 처리 (기존 로직 — 반환값만 추가)
+# 지역명 처리 (FR-29·FR-30·EX-11)
 # ─────────────────────────────────────────────
+# 지역 확인 질문은 모두 이 문장으로 시작한다. 다음 턴에서 답변을 알아보는 표시로 쓴다.
+_REGION_QUESTION = re.compile(r"^‘([^’]+)’ 지역이 여러 곳이에요\.")
+_REGION_PROPOSAL = re.compile(r"‘([^’]+)’ 말씀이신가요\?")
+_YES = ("네", "예", "맞아요", "맞습니다", "네 맞아요", "네 맞습니다", "응", "어")
+_NO = ("아니", "아뇨", "아니요", "아니오", "아니에요", "아닙니다", "아냐", "다른 곳", "다른곳", "다른 데")
+_NO_PREFIX = re.compile(r"^(?:" + "|".join(sorted(map(re.escape, _NO), key=len, reverse=True)) + r")(?:[,.\s]+|$)")
+
+
+def _is_region_question(turn, region: str) -> bool:
+    if not isinstance(turn, dict) or turn.get("role") != "assistant":
+        return False
+    match = _REGION_QUESTION.match(turn.get("content") or "")
+    return bool(match) and match[1] == region
+
+
+def _clean_answer(answer: str) -> str:
+    """'인천광역시 동구(이제 제물포구)요' → '인천광역시 동구'. 괄호 설명·존댓말 꼬리를 뗀다."""
+    answer = re.sub(r"[(（][^)）]*[)）]", " ", answer).strip().strip(".!?~ ")
+    answer = re.sub(r"^(?:네|예)[,\s]+", "", answer)
+    answer = re.sub(r"\s*(?:맞아요|맞습니다|입니다|이에요|예요|이요|요)$", "", answer)
+    return re.sub(r"\s+", " ", answer).strip()
+
+
 def _region_confirmation(state: AgentState, region: str, near):
-    """바로 앞의 지역 확인 질문에 대한 명시적 답변만 해석한다. 지역을 추측하지 않는다."""
+    """바로 앞의 지역 확인 질문에 대한 답변을 해석한다. 지역을 추측하지 않는다.
+
+    반환: ("ok", 확정된 지역 이름) / ("retry", 알아듣지 못한 답 또는 None) / (None, None) 확인할 질문 없음
+      - '네' → 제안한 후보, '2'·'2번' → 목록의 두 번째 후보, '아니요' → 다른 후보 목록 안내
+      - 지역명으로 답하면 그대로 찾고, 안 되면 처음 입력과 합쳐 찾는다('인천이요' + '동구' → 인천 동구)
+    """
     history = state.get("history") or []
-    pending = None
-    for index in range(len(history) - 1, -1, -1):
-        turn = history[index]
-        if turn.get("role") != "assistant":
-            continue
-        match = re.search(r"^‘([^’]+)’ 지역이 여러 곳이에요\. ‘([^’]+)’ 말씀이신가요\?", turn.get("content", ""))
-        if match and match[1] == region:
-            pending = (index, match[2])
-            break
-    if pending is None:
-        return None
-    index, candidate = pending
+    index = next((i for i in range(len(history) - 1, -1, -1) if _is_region_question(history[i], region)), None)
+    if index is None:
+        return None, None
     confirming_now = index == len(history) - 1
-    if not confirming_now and history[index + 1].get("role") != "user":
-        return None
-    answer = (state.get("user_input", "") if confirming_now else history[index + 1].get("content", "")).strip().strip(".!? ")
-    if answer in ("네", "예", "맞아요", "맞습니다", "네 맞아요", "네 맞습니다"):
-        answer = candidate
+    if not confirming_now and (history[index + 1] or {}).get("role") != "user":
+        return None, None
+    raw = (state.get("user_input", "") if confirming_now else history[index + 1].get("content", "")).strip()
+    answer = raw.strip(".!?~ ")
+    proposal = _REGION_PROPOSAL.search(history[index].get("content") or "")
+
+    if answer in _YES:
+        if not proposal:
+            return "retry", None  # 목록 질문에 '네'만 하면 다시 목록
+        answer = proposal[1]
     else:
-        answer = re.sub(r"^(?:네|예)[,\s]+", "", answer)
-        answer = re.sub(r"\s*(?:맞아요|맞습니다|입니다|이에요|예요)$", "", answer).strip()
-    found = search.find_region(answer, near=near)
+        refusal = _NO_PREFIX.match(answer)
+        if refusal:
+            answer = answer[refusal.end():].strip(" ,.")
+            if not answer:
+                return "retry", None  # 단순 거절 → 다른 후보 목록
+        number = re.fullmatch(r"(\d{1,2})\s*번?(?:이요|요)?", answer)
+        if number:
+            candidates = search.find_region(region, near=near).get("candidates") or []
+            pick = int(number[1])
+            if not 1 <= pick <= len(candidates):
+                return "retry", raw
+            answer = candidates[pick - 1]["name"]
+        else:
+            answer = _clean_answer(answer)
+
+    found = search.find_region(answer, near=near) if answer else {}
+    if found.get("status") != "ok" and answer and region not in answer:
+        found = search.find_region(f"{answer} {region}", near=near)  # '인천' + '동구'
     if found.get("status") != "ok":
-        return None
-    # 확인 발화 때문에 앞서 입력한 증상을 잃지 않도록 분류 입력으로 넘긴다.
+        return "retry", raw
+
+    # 확인 대화 때문에 앞서 입력한 증상을 잃지 않도록, 지역 질문에 대한 답을 뺀 사용자 발화를 분류 입력으로 넘긴다.
     state["symptoms"] = [turn["content"] for i, turn in enumerate(history)
-                         if i != index + 1 and turn.get("role") == "user" and isinstance(turn.get("content"), str)]
+                         if turn.get("role") == "user" and isinstance(turn.get("content"), str)
+                         and not (i > 0 and _is_region_question(history[i - 1], region))]
     if not confirming_now:
         state["symptoms"].append(state.get("user_input", ""))
-    return found.get("name") or answer
+    return "ok", found.get("name") or answer
+
+
+def _candidate_list(candidates) -> str:
+    return " ".join(f"{i}) {c.get('label') or c.get('name')}" for i, c in enumerate(candidates, 1))
 
 
 def _resolve_region(state: AgentState) -> bool:
     """지역명이 한 곳으로 정해지는지 확인하고 GPS는 후보 정렬에만 사용한다.
-    모호하면 후보를 제안하고, 모르면 되묻는다 (FR-29·FR-30). 한 곳이면 그대로 진행.
+    모호하면 후보를 안내하고(GPS가 있으면 가장 가까운 곳을 먼저 제안), 모르면 되묻는다 (FR-29·FR-30).
+    한 곳이면 그대로 진행. 지역 입력란의 자동완성(/api/regions)으로 미리 고르면 이 질문은 나오지 않는다.
 
     반환: 이 턴을 지역 확인/되묻기로 처리했으면 True(증상 추출을 건너뜀), 아니면 False.
     """
@@ -180,20 +226,25 @@ def _resolve_region(state: AgentState) -> bool:
         return False
 
     near = (loc["lat"], loc["lng"]) if has_gps else None
-    confirmed = _region_confirmation(state, region, near)
-    if confirmed:
-        state["location"] = {**loc, "region": confirmed}
+    kind, value = _region_confirmation(state, region, near)
+    if kind == "ok":
+        state["location"] = {**loc, "region": value}
         return True
     found = search.find_region(region, near=near)
     status = found.get("status")
 
     if status == "ambiguous":
         candidates = found.get("candidates") or []
-        if candidates:
-            name = candidates[0].get("name", region)
+        if candidates and has_gps and kind is None:
+            first = candidates[0]
             state["final_message"] = (
-                f"‘{region}’ 지역이 여러 곳이에요. ‘{name}’ 말씀이신가요? "
-                "맞으면 ‘네’ 또는 지역명으로 답해 주세요. 지역 입력란을 바꿔도 됩니다.")
+                f"‘{region}’ 지역이 여러 곳이에요. ‘{first.get('label') or first.get('name', region)}’ 말씀이신가요? "
+                "맞으면 ‘네’, 아니면 ‘아니요’나 지역명으로 답해 주세요. 지역 입력란에서 후보를 골라도 됩니다.")
+        elif candidates:
+            missed = f"‘{value}’은(는) 찾지 못했어요. " if value else ""
+            state["final_message"] = (
+                f"‘{region}’ 지역이 여러 곳이에요. {missed}어느 곳인가요? {_candidate_list(candidates)} "
+                "— 번호나 지역명으로 답해 주세요. 지역 입력란에서 후보를 골라도 됩니다.")
         else:
             state["final_message"] = f"‘{region}’이(가) 어느 지역인지 지역 입력란에 시·군·구 또는 읍·면·동까지 적고 다시 전송해 주세요."
         state["need_more_info"] = True

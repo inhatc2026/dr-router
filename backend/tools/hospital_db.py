@@ -188,31 +188,103 @@ _COMPACT_M = 15000  # 한 지역으로 볼 범위: 80%가 중심에서 15km 안
 _DOMINANT = 0.95    # 한 곳이 95% 이상이면 그곳으로 본다 ('신사동'은 강남구 93%·은평구 7% → 되묻기)
 
 
+REGION_MAX_CANDIDATES = 8
+
+# 2026 행정구역 개편: 옛 이름으로 찾아도 새 이름으로 안내한다. 병원 DB(공공데이터)는 새 이름만 쓴다.
+# 새 이름이 DB에 있을 때만 적용하므로, 옛 이름이 남은 DB(이전 분기·테스트 DB)에서는 그대로 판정한다.
+_INCHEON = ("인천", "인천시", "인천광역시")
+_GWANGJU = ("광주", "광주시", "광주광역시")
+_JEONNAM = ("전남", "전라남도")
+_JEONNAM_GWANGJU = "전남광주통합특별시"
+_LEGACY_INCHEON_GU = {"동구": ("제물포구",), "중구": ("제물포구", "영종구"), "서구": ("서해구", "검단구")}
+_GWANGJU_GU = ("동구", "서구", "남구", "북구", "광산구")
+
+
 def resolve_region(text: str, near: Optional[Tuple[float, float]] = None) -> Dict:
     """지역명을 판정한다. 외부 지도 API 없이 DB의 병원 주소(행정구역 부분)로 찾는다.
 
-    반환: {"status", "point", "name", "candidates"}
+    반환: {"status", "point", "name", "note", "candidates"}
       ok         : 한 곳으로 정해짐 → point=(위도, 경도), name="서울특별시 강남구"
+                   note: 옛 이름으로 찾았으면 "옛 인천 동구"처럼 표시용 메모, 아니면 None
       ambiguous  : '중구'(5개 도시)·'제주'(제주시·서귀포시)처럼 여러 곳 → candidates에 후보
-                   [{"name","lat","lng","count","distance_m"}] (near=GPS를 주면 가까운 순, 아니면 병원 많은 순)
+                   [{"name","label","lat","lng","count","distance_m"}] (near=GPS를 주면 가까운 순, 아니면 병원 많은 순)
+                   label은 화면 표시용("인천광역시 제물포구 (옛 인천 동구)"), name은 검색에 쓰는 이름
                    후보가 비어 있으면 범위가 너무 넓은 것 → 더 자세히 되묻기
       not_found  : 모르는 지역명
     시군구·읍면동 단위까지 지원한다. 도로명('세종대로', '강남대로')에는 걸리지 않는다.
+    옛 행정구역 이름(인천 동구·중구·서구, 광주광역시, 전라남도)도 새 이름으로 찾는다.
     DB를 만들 때 미리 만든 행정구역 색인(area 표)으로 찾고 결과를 캐시하므로 보통 수 ms다.
     (그래프의 응급실 조회 대기 0.5초 안에 들어와야 한다)
     """
     tokens = tuple(t for t in re.split(r"[\s,]+", str(text or "").strip()) if t)[:4]
-    found = _analyze_region(tokens) if tokens else (REGION_NOT_FOUND,)
-    result = {"status": found[0], "point": None, "name": None, "candidates": []}
+    result = {"status": REGION_NOT_FOUND, "point": None, "name": None, "note": None, "candidates": []}
+    if not tokens:
+        return result
+
+    replace, alternatives = _legacy_alternatives(tokens)
+    legacy = []  # 옛 이름 → 새 이름으로 찾은 곳 [(이름, 중심, 병원 수, 메모)]
+    for alt_tokens, note in alternatives:
+        found = _analyze_region(alt_tokens)
+        if found[0] == REGION_OK and all(found[2] != name for name, *_ in legacy):
+            legacy.append((found[2], found[1], found[3], note))
+
+    if replace and len(legacy) == 1:  # '인천 동구' → 인천광역시 제물포구
+        name, center, _count, note = legacy[0]
+        return {**result, "status": REGION_OK, "point": center, "name": name, "note": note}
+    if replace and legacy:            # '인천 중구' → 제물포구·영종구 중 선택
+        found = (REGION_AMBIGUOUS, [])
+    else:
+        found = _analyze_region(tokens)
+        if found[0] == REGION_OK and not legacy:
+            return {**result, "status": REGION_OK, "point": found[1], "name": found[2]}
+
+    # 후보 모으기: 지금 이름의 후보 + 옛 이름으로 찾은 곳 ('동구' → 대구·대전·… + 인천 제물포구(옛 인천 동구))
+    entries = []
     if found[0] == REGION_OK:
-        return {**result, "point": found[1], "name": found[2]}
-    if found[0] == REGION_AMBIGUOUS:  # GPS 거리는 부를 때마다 계산 (캐시는 GPS와 무관하게)
-        candidates = [{"name": name, "lat": lat, "lng": lng, "count": count,
-                       "distance_m": haversine_m(near[0], near[1], lat, lng) if near else None}
-                      for name, (lat, lng), count in found[1]]
-        candidates.sort(key=(lambda c: c["distance_m"]) if near else (lambda c: -c["count"]))
-        return {**result, "candidates": candidates[:5]}
-    return result
+        entries.append((found[2], found[1], found[3], None))
+    elif found[0] == REGION_AMBIGUOUS:
+        entries += [(name, center, count, None) for name, center, count in found[1]]
+    for item in legacy:
+        if all(item[0] != name for name, *_ in entries):
+            entries.append(item)
+    if not entries:
+        return {**result, "status": found[0]}  # not_found, 또는 너무 넓어 후보 없이 되묻기
+
+    candidates = []
+    for name, (lat, lng), count, note in entries:
+        note = note or _modern_note(name)
+        candidates.append({"name": name, "label": f"{name} ({note})" if note else name, "lat": lat, "lng": lng,
+                           "count": count, "distance_m": haversine_m(near[0], near[1], lat, lng) if near else None})
+    candidates.sort(key=(lambda c: c["distance_m"]) if near else (lambda c: -c["count"]))
+    return {**result, "status": REGION_AMBIGUOUS, "candidates": candidates[:REGION_MAX_CANDIDATES]}
+
+
+def _legacy_alternatives(tokens: Tuple[str, ...]) -> Tuple[bool, List[Tuple[Tuple[str, ...], str]]]:
+    """옛 행정구역 이름이면 (옛 이름을 대신할지, [(새 이름 토큰, 메모)]).
+    대신하는 경우: '인천 동구'처럼 옛 이름이 분명할 때. 덧붙이는 경우: '동구'·'광주'처럼 지금 이름과 겹칠 때."""
+    first, rest = tokens[0], tokens[1:]
+    if first in _INCHEON and rest and rest[0] in _LEGACY_INCHEON_GU:
+        old = rest[0]
+        return True, [(("인천광역시", new, *rest[1:]), f"옛 인천 {old}") for new in _LEGACY_INCHEON_GU[old]]
+    if first in _GWANGJU and rest and rest[0] in _GWANGJU_GU:
+        return True, [((_JEONNAM_GWANGJU, rest[0], *rest[1:]), f"옛 광주광역시 {rest[0]}")]
+    if first == "광주광역시" and not rest:
+        return True, [((_JEONNAM_GWANGJU, gu), f"옛 광주광역시 {gu}") for gu in _GWANGJU_GU]
+    if first in _JEONNAM:
+        return True, [((_JEONNAM_GWANGJU, *rest), "옛 전라남도")]
+    if len(tokens) == 1 and first in _LEGACY_INCHEON_GU:
+        return False, [(("인천광역시", new), f"옛 인천 {first}") for new in _LEGACY_INCHEON_GU[first]]
+    if tokens == ("광주",):  # 경기도 광주시와 겹친다 → 옛 광주광역시의 구도 후보로
+        return False, [((_JEONNAM_GWANGJU, gu), f"옛 광주광역시 {gu}") for gu in _GWANGJU_GU]
+    return False, []
+
+
+def _modern_note(name: str) -> Optional[str]:
+    """새 이름만 봐서는 알아보기 어려운 곳에 옛 이름을 붙인다. '전남광주통합특별시 동구' → '옛 광주광역시 동구'"""
+    parts = name.split()
+    if len(parts) >= 2 and parts[0] == _JEONNAM_GWANGJU and parts[1] in _GWANGJU_GU:
+        return f"옛 광주광역시 {parts[1]}"
+    return None
 
 
 _region_cache: Dict[Tuple, Tuple] = {}
@@ -262,7 +334,7 @@ def _analyze_region_uncached(tokens: Tuple[str, ...]) -> Tuple:
         (name, pts), = groups.items()
         center = _center(pts)
         if _compact(center, pts):
-            return (REGION_OK, center, name)
+            return (REGION_OK, center, name, len(pts))
         groups = _significant(_group(pts, 3), len(pts))  # 넓은 시(예: 용인시)는 구 단위 후보로
         if len(groups) == 1:
             groups = {}  # 더 나눌 수 없을 만큼 넓음 → 후보 없이 되묻기

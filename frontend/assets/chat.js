@@ -42,6 +42,75 @@ function clearLocation() {
     : point ? "현재 위치를 기준으로 찾습니다." : "위치를 지정하면 주변 의료기관도 안내받을 수 있습니다.";
 }
 regionInput.addEventListener("input", clearLocation);
+
+// 의료기관 목록은 새 탭으로 연다. 대화를 어디에도 저장하지 않아도 이 탭의 문진이 그대로 남는다.
+// 새 탭은 이 탭의 결과 저장소(sessionStorage)를 복사받으므로 noopener 없이 연다. 팝업이 막히면 지금 탭에서 연다.
+let resultsTab = null;
+resultsLink.addEventListener("click", event => {
+  if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;  // 직접 고른 열기 방식은 브라우저에 맡김
+  if (resultsTab && !resultsTab.closed) resultsTab.close();  // 이전 목록 탭은 닫고 최신 결과로 연다
+  const opened = window.open(resultsLink.href, "_blank");
+  if (!opened) return;
+  event.preventDefault();
+  resultsTab = opened;
+});
+
+// 지역 입력란 자동완성: 여러 곳이면 후보를 보여 주고 골라서 보내게 해, 채팅으로 되묻지 않게 한다(FR-29·FR-30).
+const regionSuggestions = document.querySelector("#region-suggestions");
+let regionLookup = { query: "", status: null, candidates: [] };
+let regionTimer = 0;
+let regionSeq = 0;
+function hideRegionSuggestions() {
+  regionSuggestions.replaceChildren();
+  regionSuggestions.hidden = true;
+}
+function showRegionResult(result) {
+  regionLookup = result;
+  hideRegionSuggestions();
+  if (result.status === "ok") {
+    locationStatus.textContent = `확인된 지역: ${result.label || result.name}`;
+  } else if (result.status === "ambiguous" && result.candidates.length) {
+    locationStatus.textContent = `‘${result.query}’ 지역이 여러 곳이에요. 아래에서 골라 주세요.`;
+    for (const candidate of result.candidates) {
+      const option = chatApi.element("button", "btn secondary region-option", candidate.label);
+      option.type = "button";
+      option.addEventListener("click", () => chooseRegion(candidate));
+      regionSuggestions.append(option);
+    }
+    regionSuggestions.hidden = false;
+  } else if (result.status === "ambiguous") {
+    locationStatus.textContent = "범위가 넓어요. 시·군·구 또는 읍·면·동까지 입력해 주세요.";
+  } else if (result.status === "not_found") {
+    locationStatus.textContent = `‘${result.query}’ 지역을 찾지 못했어요. 시·군·구 이름을 확인해 주세요.`;
+  }
+}
+function chooseRegion(candidate) {
+  clearTimeout(regionTimer);
+  regionSeq += 1;
+  regionInput.value = candidate.name;
+  showRegionResult({ query: candidate.name, status: "ok", name: candidate.name, label: candidate.label, candidates: [] });
+  messageInput.focus();
+}
+async function lookupRegion() {
+  const query = regionInput.value.trim();
+  const seq = ++regionSeq;
+  if (Array.from(query).length < 2) { regionLookup = { query, status: null, candidates: [] }; hideRegionSuggestions(); return; }
+  try {
+    const result = await chatApi.findRegion(query, point);
+    if (seq !== regionSeq || regionInput.value.trim() !== query) return;
+    showRegionResult({ ...result, query });
+  } catch {
+    // 확인하지 못하면 막지 않는다. 전송하면 서버가 채팅으로 지역을 확인한다.
+    if (seq === regionSeq) { regionLookup = { query, status: "error", candidates: [] }; hideRegionSuggestions(); }
+  }
+}
+regionInput.addEventListener("input", () => {
+  clearTimeout(regionTimer);
+  regionSeq += 1;
+  regionLookup = { query: "", status: null, candidates: [] };
+  hideRegionSuggestions();
+  regionTimer = setTimeout(lookupRegion, 300);
+});
 locationButton.addEventListener("click", () => {
   if (!navigator.geolocation) {
     locationStatus.textContent = "현재 위치를 사용할 수 없습니다. 시·군·구를 입력해 주세요."; return;
@@ -54,6 +123,7 @@ locationButton.addEventListener("click", () => {
     point = { lat: position.coords.latitude, lng: position.coords.longitude };
     locationButton.disabled = false;
     locationStatus.textContent = regionInput.value.trim() ? "입력한 지역을 우선 확인하며, 현재 위치는 지역 후보 확인에 사용합니다." : "현재 위치를 기준으로 찾습니다.";
+    if (regionInput.value.trim() && regionLookup.status !== "ok") lookupRegion();  // 가까운 후보부터 다시 보여 준다
   }, () => {
     if (requestId !== locationRequest) return;
     point = null;
@@ -87,6 +157,15 @@ chatForm.addEventListener("submit", async event => {
   if (speech.active) { chatStatus.textContent = "음성 입력을 마친 뒤 내용을 확인하고 전송해 주세요."; return; }
   if (!message) { chatStatus.textContent = "증상을 입력해 주세요."; messageInput.focus(); return; }
   if (Array.from(messageInput.value).length > 500) { chatStatus.textContent = "500자 이내로 입력해 주세요."; messageInput.focus(); return; }
+  const regionText = regionInput.value.trim();
+  if (regionText && !point && regionLookup.query === regionText && ["ambiguous", "not_found"].includes(regionLookup.status)) {
+    // GPS가 없으면 어느 지역인지 알 수 없으므로 입력란에서 먼저 정한다. (GPS가 있으면 서버가 가까운 곳을 제안)
+    chatStatus.textContent = regionLookup.status === "ambiguous" && regionLookup.candidates.length
+      ? "지역이 여러 곳이에요. 지역 입력란 아래 후보에서 골라 주세요."
+      : "지역을 확인할 수 없어요. 지역 입력란을 고치거나 비운 뒤 전송해 주세요.";
+    (regionSuggestions.querySelector("button") || regionInput).focus();
+    return;
+  }
   if (endedWithEmergency) {
     history = [];
     conversation.replaceChildren();

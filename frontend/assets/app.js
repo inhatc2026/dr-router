@@ -9,6 +9,25 @@
   const BEDS_FUTURE_SKEW = 5 * 60 * 1000;   // 기기 시계 차이 허용
   const ER_PROMOTE_RANGE_M = 10000;         // 가장 가까운 응급실보다 이만큼 넘게 먼 곳은 앞당기지 않는다
 
+  async function findRegion(q, point = null) {
+    // 지역 입력란 자동완성. 위치를 주소창·접속 로그에 남기지 않도록 POST 본문으로 보낸다.
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      const res = await fetch("/api/regions", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ q, lat: point ? point.lat : null, lng: point ? point.lng : null }), signal: controller.signal,
+      });
+      if (!res.ok) throw new Error(`지역 확인 실패 (HTTP ${res.status})`);
+      const data = await res.json();
+      if (!data || typeof data.status !== "string" || !Array.isArray(data.candidates) ||
+          !data.candidates.every(item => item && typeof item.name === "string" && typeof item.label === "string")) {
+        throw new Error("지역 확인 응답 형식 오류");
+      }
+      return data;
+    } finally { clearTimeout(timer); }
+  }
+
   async function sendChat(message, { lat = null, lng = null, region = null, history = [] } = {}) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 45000);
@@ -130,7 +149,7 @@
     if (text !== undefined && text !== null) node.textContent = String(text);
     return node;
   }
-  const api = { sendChat, KINDS, kindOf, formatDistance, openStatus, bedStatus, filterHospitals, mapLinks, phoneLink, saveResults, loadResults, clearResults, element };
+  const api = { sendChat, findRegion, KINDS, kindOf, formatDistance, openStatus, bedStatus, filterHospitals, mapLinks, phoneLink, saveResults, loadResults, clearResults, element };
   root.DrRouter = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(globalThis);
